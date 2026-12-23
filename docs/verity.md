@@ -32,6 +32,8 @@ python -m verity risk      <dataset>
 python -m verity allocate  <dataset>
 ```
 
+**About Yahoo data.** The importer does not use Yahoo's dividend-adjusted prices. For shares quoted in cents or pence they can leave out about 99% of every dividend. It adjusts raw prices with Yahoo's dividend list instead, repairs short runs quoted 100x off, and drops holidays that Yahoo fills in. Each repair is listed in the audit. Re-import any Yahoo dataset made before this change; it gets a new id, and its trial count starts again at zero. A CSV with wrongly adjusted prices cannot be detected, so check its source.
+
 **From Claude.** Run this in the repo folder, then ask Claude to research a dataset:
 
 ```bash
@@ -68,7 +70,7 @@ Give each version of a Python signal a new label. The ledger cannot see inside y
 
 | Test | Passes when | Critical |
 |---|---|---|
-| Data integrity | No bad ticks, split errors or serious gaps | Yes |
+| Data integrity | No bad ticks, split errors, 100x unit errors or serious gaps, in the holdout too | Yes |
 | No look-ahead | Signals do not change when the future is deleted | Yes |
 | Profitable after costs | 95% bootstrap interval for Sharpe is above 0 | Yes |
 | Beats the luck hurdle | Deflated Sharpe probability is at least 95% | Yes |

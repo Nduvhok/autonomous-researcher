@@ -43,6 +43,18 @@ def test_development_results_cannot_depend_on_the_holdout(engine, market):
     assert engine.evaluate(a, GOOD)["metrics"] == engine.evaluate(b, GOOD)["metrics"]
 
 
+def test_data_defects_in_the_holdout_are_reported_and_block_a_verdict(engine, market):
+    assert engine.audit(engine.add_dataset(market)["id"])["ok"]
+    c = market.close.copy()
+    c.iloc[-20, 0] /= 100
+    described = engine.add_dataset(Panel(close=c, volume=market.volume))
+    report = described["audit"]
+    assert not report["ok"] and "unit_errors" in {i["check"] for i in report["issues"]}
+    assert report["end"] < described["holdout"]["starts"]  # the audited period is still the development one
+    gates = {g["key"]: g for g in engine.run_gauntlet(described["id"], GOOD)["gates"]}
+    assert gates["integrity"]["status"] == "fail"
+
+
 def test_holdout_stays_sealed_for_weak_ideas(engine, dataset):
     rep = engine.run_gauntlet(dataset, "rank(ts_sum(ret, 5))")  # the wrong way round
     assert rep["verdict"]["label"] == "rejected"
