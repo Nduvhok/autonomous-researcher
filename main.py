@@ -2,7 +2,6 @@ import sys
 import argparse
 from dotenv import load_dotenv
 
-from agent import run_experiment_loop
 from logger import print_status
 
 
@@ -30,12 +29,13 @@ def main():
     parser.add_argument(
         "--mode",
         type=str,
-        choices=["single", "orchestrator"],
+        choices=["single", "orchestrator", "quant"],
         default="single",
         help=(
             "Execution mode: "
             "'single' runs a single-researcher agent (original behavior); "
-            "'orchestrator' runs the higher-level multi-agent orchestrator."
+            "'orchestrator' runs the higher-level multi-agent orchestrator; "
+            "'quant' researches trading signals with the Verity engine (no GPU)."
         ),
     )
     parser.add_argument(
@@ -60,12 +60,31 @@ def main():
         ),
     )
     parser.add_argument(
+        "--dataset",
+        type=str,
+        default=None,
+        help="(quant) Verity dataset id. See `python -m verity datasets`.",
+    )
+    parser.add_argument(
         "--test-mode",
         action="store_true",
         help="Run in test mode with mock data (no LLM/GPU usage).",
     )
 
     args = parser.parse_args()
+
+    if args.mode == "quant":
+        try:
+            from quant_agent import run_quant_loop
+
+            run_quant_loop(args.task, dataset=args.dataset, test_mode=args.test_mode)
+        except KeyboardInterrupt:
+            print_status("\nResearch interrupted by user.", "bold red")
+            sys.exit(0)
+        except Exception as e:
+            print_status(f"\nFatal Error (quant mode): {e}", "bold red")
+            sys.exit(1)
+        return
 
     # Preserve existing behavior by default: single agent mode.
     if args.mode == "single":
@@ -74,6 +93,7 @@ def main():
         try:
             # Record GPU preference globally for sandbox creation
             import agent as agent_module
+            from agent import run_experiment_loop
 
             agent_module._selected_gpu = args.gpu
             run_experiment_loop(args.task, test_mode=args.test_mode)
