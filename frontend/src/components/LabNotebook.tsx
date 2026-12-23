@@ -153,7 +153,7 @@ export function LabNotebook() {
   const isStartDisabled = !task.trim() || isCheckingCredentials;
 
   return (
-    <div className="flex h-screen w-full bg-black font-sans text-[#f5f5f7] selection:bg-[#333] selection:text-white">
+    <div className="flex h-full w-full bg-black font-sans text-[#f5f5f7] selection:bg-[#333] selection:text-white">
       <div className="flex-1 h-full overflow-hidden flex flex-col">
       
         {/* Main Content Area */}

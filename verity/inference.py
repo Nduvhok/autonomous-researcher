@@ -132,7 +132,7 @@ def pbo(returns: np.ndarray, n_blocks: int = 12) -> dict:
     logits = np.log(rank / (1 - rank))
     is_best, oos_best = inside[rows, best], outside[rows, best]
     slope = float(np.polyfit(is_best, oos_best, 1)[0]) if is_best.std() > 1e-12 else 0.0
-    return {"pbo": float((logits <= 0).mean()), "logits": logits, "n_splits": len(M), "n_strategies": N,
+    return {"pbo": float((logits <= 0).mean()), "logits": logits, "ranks": rank, "n_splits": len(M), "n_strategies": N,
             "prob_oos_loss": float((oos_best < 0).mean()), "degradation_slope": slope,
             "is_sharpe": is_best, "oos_sharpe": oos_best}
 

@@ -50,7 +50,7 @@ def test_holdout_stays_sealed_for_weak_ideas(engine, dataset):
 
 
 def test_each_holdout_look_raises_the_bar(engine):
-    dataset = engine.add_dataset(synthetic_market(20, 1300, seed=3, edge=0.25))["id"]
+    dataset = engine.add_dataset(synthetic_market(40, 1300, seed=3, edge=0.25))["id"]
     first = engine.run_gauntlet(dataset, GOOD)
     assert first["gates"][-1]["data"]["threshold"] == pytest.approx(0.9)
     repeat = engine.run_gauntlet(dataset, GOOD)

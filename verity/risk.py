@@ -127,6 +127,13 @@ def risk_contributions(w: np.ndarray, cov: np.ndarray) -> np.ndarray:
     return w * (cov @ w) / total if total > 0 else np.zeros_like(w)
 
 
+def independent_bets(w: np.ndarray, cov: np.ndarray) -> float:
+    """Squared diversification ratio (Choueifaty): how many uncorrelated bets the book amounts to."""
+    w = np.asarray(w, dtype=float)
+    var = float(w @ cov @ w)
+    return float((np.abs(w) @ np.sqrt(np.diag(cov))) ** 2 / var) if var > 0 else 0.0
+
+
 def stress_test(w: pd.Series, returns: pd.DataFrame, horizon: int = 5, top: int = 5) -> list[dict]:
     """What today's portfolio would have lost in its worst historical episodes (non-overlapping)."""
     daily = returns[w.index].fillna(0.0)

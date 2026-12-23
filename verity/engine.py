@@ -154,7 +154,9 @@ class Engine:
                "trials_so_far": self.ledger.count(dataset), "luck_hurdle": self.luck_hurdle(dataset)}
         if with_curve:
             out["curve"] = curve(net)
-            out["benchmark_curve"] = curve(bench)
+            # Sampled on the strategy's dates so the two lines can share an axis.
+            at = pd.DatetimeIndex(out["curve"]["dates"])
+            out["benchmark_equity"] = (1 + bench).cumprod().reindex(at).to_numpy()
         return jsonable(out)
 
     def leaderboard(self, dataset: str, limit: int = 50) -> dict:
@@ -217,17 +219,18 @@ class Engine:
             "gross": w.abs().sum(), "net": w.sum(),
             "var": risk.value_at_risk(pnl.to_numpy(), level), "var_backtest": risk.backtest_var(pnl, level),
             "forecast_volatility": risk.ewma_volatility(np.append(pnl.to_numpy(), 0.0))[-1] * math.sqrt(p.periods_per_year),
-            "effective_bets": 1 / float((rc**2).sum()) if (rc**2).sum() > 0 else 0.0, "covariance_shrinkage": shrink,
+            "independent_bets": risk.independent_bets(wr.to_numpy(), cov), "covariance_shrinkage": shrink,
             "contributions": [{"asset": a, "weight": wr[a], "risk_share": rc[a]} for a in top],
             "stress": risk.stress_test(w, r)})
 
     def compare_allocators(self, dataset: str, cap: float = 0.25, lookback: int = 252, rebalance: int = 21,
                            cost_bps: float = 5.0, methods: Optional[Iterable[str]] = None) -> dict:
-        p = self.panel(dataset)
+        """Performance is measured on development data only; ``weights`` are what each method holds today."""
+        p, dev = self.panel(dataset), self.dev(dataset)
         cap = max(cap, 1 / p.close.shape[1])
         rows = []
         for m in methods or portfolio.ALLOCATORS:
-            res = portfolio.walk_forward(p, m, lookback, rebalance, cap, cost_bps)
+            res = portfolio.walk_forward(dev, m, lookback, rebalance, cap, cost_bps)
             net = res.net[res.active]
             now = portfolio.allocate(p.returns.iloc[-lookback:], m, cap)
             rows.append({"method": m, "metrics": summarize(net, p.periods_per_year), "curve": curve(net, 250),

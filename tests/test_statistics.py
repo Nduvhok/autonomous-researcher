@@ -199,3 +199,9 @@ def test_walk_forward_never_uses_the_future(market):
     a = pf.walk_forward(market, "risk_parity", 126)
     b = pf.walk_forward(market.slice(0, 900), "risk_parity", 126)
     pd.testing.assert_series_equal(a.net.iloc[:899], b.net.iloc[:899], check_freq=False)
+
+
+def test_independent_bets():
+    same = np.full((10, 10), 1.0)
+    assert risk.independent_bets(np.full(10, 0.1), same) == pytest.approx(1)
+    assert risk.independent_bets(np.full(10, 0.1), np.eye(10)) == pytest.approx(10)

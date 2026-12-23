@@ -116,3 +116,16 @@ def test_missing_price_is_not_a_zero_return():
     c = p.close.copy()
     c.iloc[100, 0] = np.nan
     assert Panel(c).returns.iloc[100:102, 0].isna().all()
+
+
+def test_yahoo_loader_parses_the_download_shape(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from verity import load_yahoo
+    cols = pd.MultiIndex.from_product([["Close", "High", "Low", "Open", "Volume"], ["AAA", "GONE"]])
+    raw = pd.DataFrame(10.0, DATES, cols)
+    raw.loc[:, (slice(None), "GONE")] = np.nan
+    monkeypatch.setitem(sys.modules, "yfinance", SimpleNamespace(download=lambda *a, **k: raw))
+    p = load_yahoo(["AAA", "GONE"], "2020-01-01")
+    assert p.assets == ["AAA"] and set(p.fields) == {"close", "open", "high", "low", "volume"}

@@ -1,4 +1,4 @@
-"""The evidence gauntlet: ten independent ways for a backtest to be wrong.
+"""The evidence gauntlet: eleven different ways for a backtest to be wrong.
 
 Development gates run first. The sealed holdout is opened only if every critical
 development gate passes, so weak ideas cannot use it up.
@@ -125,7 +125,7 @@ def development_gates(fn: SignalFn, alpha: Optional[Alpha], dev: Panel, cfg: Bac
     # Search-level tests need a population of trials.
     if trial_matrix.ndim == 2 and trial_matrix.shape[1] >= 5 and trial_matrix.shape[0] >= 120:
         p = inference.pbo(trial_matrix)
-        counts, edges = np.histogram(p["logits"], bins=24)
+        counts, edges = np.histogram(p["ranks"], bins=10, range=(0, 1))
         gates.append(gate("overfitting", "Selection generalises",
                           "Does picking the best in-sample pick a winner out-of-sample?", p["pbo"] <= PBO_MAX,
                           f"The in-sample winner landed in the bottom half {p['pbo']:.0%} of the time across "
@@ -196,7 +196,7 @@ def verdict(gates: list[dict]) -> dict:
     critical = [g for g in failed if g["critical"]]
     skipped = [g for g in gates if g["status"] == "skipped"]
     if critical:
-        label, text = "rejected", f"Failed on {critical[0]['title'].lower()}. Treat the backtest as luck or error."
+        label, text = "rejected", f"Failed the critical test \"{critical[0]['title']}\". Treat the backtest as luck or error."
     elif failed:
         label = "fragile"
         text = f"The core evidence holds, but it failed {', '.join(g['title'].lower() for g in failed)}."
