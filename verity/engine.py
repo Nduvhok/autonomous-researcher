@@ -18,7 +18,7 @@ import pandas as pd
 from . import gauntlet, inference, portfolio, risk
 from .alpha import Alpha
 from .backtest import BacktestConfig, run_backtest
-from .data import FIELDS, DataError, Panel, audit
+from .data import FIELDS, INTEGRITY_CHECKS, DataError, Panel, audit
 from .ledger import Ledger
 from .metrics import alpha_beta, drawdown, sharpe, summarize
 
@@ -103,11 +103,20 @@ class Engine:
         """The only data that research may see."""
         return self.panel(dataset).slice(0, self.split(dataset))
 
+    def audit(self, dataset: str) -> dict:
+        """Audit the development data, plus data defects (never performance) in the holdout."""
+        report = audit(self.dev(dataset))
+        everywhere = audit(self.panel(dataset))["issues"]
+        report["issues"] = ([i for i in everywhere if i["check"] in INTEGRITY_CHECKS]
+                            + [i for i in report["issues"] if i["check"] not in INTEGRITY_CHECKS])
+        report["ok"] = not any(i["severity"] == "error" for i in report["issues"])
+        return report
+
     def describe(self, dataset: str) -> dict:
         p, cut = self.panel(dataset), self.split(dataset)
         dates = p.close.index
         return jsonable({
-            "id": dataset, "name": p.name, "meta": p.meta, "audit": audit(self.dev(dataset)),
+            "id": dataset, "name": p.name, "meta": p.meta, "audit": self.audit(dataset),
             "asset_names": p.assets[:200], "trials": self.ledger.count(dataset),
             "holdout": {"starts": str(dates[cut].date()), "ends": str(dates[-1].date()),
                         "observations": len(p) - cut, "looks": self.ledger.looks(dataset)}})
@@ -175,7 +184,7 @@ class Engine:
         dev = self.dev(dataset)
         ids, matrix = self.ledger.matrix(dataset)
         per_period = np.array([matrix[:, i].mean() / max(matrix[:, i].std(ddof=1), 1e-12) for i in range(len(ids))])
-        gates, extras = gauntlet.development_gates(fn, alpha, dev, cfg, matrix, per_period, audit(dev))
+        gates, extras = gauntlet.development_gates(fn, alpha, dev, cfg, matrix, per_period, self.audit(dataset))
 
         seen = self.ledger.holdout_result(dataset, base["trial_id"])
         if seen is None and not any(g["critical"] and g["status"] == "fail" for g in gates):

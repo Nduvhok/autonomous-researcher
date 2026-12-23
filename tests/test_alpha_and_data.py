@@ -129,3 +129,61 @@ def test_yahoo_loader_parses_the_download_shape(monkeypatch):
     monkeypatch.setitem(sys.modules, "yfinance", SimpleNamespace(download=lambda *a, **k: raw))
     p = load_yahoo(["AAA", "GONE"], "2020-01-01")
     assert p.assets == ["AAA"] and set(p.fields) == {"close", "open", "high", "low", "volume"}
+
+
+def fake_yahoo(monkeypatch, close, dividends=None, volume=1000.0, adj=None):
+    import sys
+    from types import SimpleNamespace
+    fields = {"Close": close, "Open": close, "High": close, "Low": close,
+              "Volume": volume if isinstance(volume, pd.DataFrame) else close * 0 + volume,
+              "Dividends": close * 0 if dividends is None else dividends, "Adj Close": close if adj is None else adj}
+    raw = pd.concat(fields, axis=1)
+    monkeypatch.setitem(sys.modules, "yfinance", SimpleNamespace(download=lambda *a, **k: raw))
+
+
+def test_yahoo_loader_applies_dividends_that_yahoo_ignored(monkeypatch):
+    from verity import load_yahoo
+    close = synthetic_market(2, 300, seed=3).close.set_axis(["MTN.JO", "CLEAN"], axis=1) * 100
+    div = close * 0
+    close.iloc[150:, 0] *= 0.95
+    div.iloc[150, 0] = 0.05 * close.iloc[149, 0]
+    fake_yahoo(monkeypatch, close, div)  # its adjusted close equals its raw close: nothing was adjusted
+    p = load_yahoo(["MTN.JO", "CLEAN"], "2020-01-01")
+    expected = close.iloc[150, 0] / (close.iloc[149, 0] * 0.95) - 1
+    assert p.returns.iloc[150, 0] == pytest.approx(expected)
+    others = [i for i in range(1, 300) if i != 150]
+    np.testing.assert_allclose(p.returns.iloc[others], close.pct_change().iloc[others])
+    np.testing.assert_allclose(p.open, p.close)
+    assert p.close.iloc[-1, 0] == pytest.approx(close.iloc[-1, 0])
+    note = [i["detail"] for i in audit(p)["issues"] if i["check"] == "source"]
+    assert len(note) == 1 and "MTN.JO" in note[0] and "CLEAN" not in note[0]
+
+
+def test_yahoo_loader_repairs_units_and_drops_idle_days(monkeypatch):
+    from verity import load_yahoo
+    truth = synthetic_market(3, 300, seed=4).close
+    close, volume = truth.copy(), truth * 0 + 1000
+    close.iloc[100:102, 1] /= 100
+    volume.iloc[200] = 0
+    fake_yahoo(monkeypatch, close, volume=volume)
+    p = load_yahoo(list(close), "2020-01-01")
+    np.testing.assert_allclose(p.close, truth.drop(truth.index[200]))
+    assert len(p.meta["notes"]) == 2
+    close = truth.copy()
+    close.iloc[-3:, 1] /= 100  # never recovers, so it is reported rather than guessed at
+    fake_yahoo(monkeypatch, close)
+    report = audit(load_yahoo(list(close), "2020-01-01"))
+    assert not report["ok"] and "unit_errors" in {i["check"] for i in report["issues"]}
+
+
+def test_audit_flags_unit_errors_and_filled_holidays():
+    c = synthetic_market(12, 900, seed=1).close
+    checks = lambda close: {i["check"] for i in audit(Panel(close))["issues"]}
+    assert not {"unit_errors", "non_trading_days"} & checks(c)
+    bad = c.copy()
+    bad.iloc[500, 1] /= 100
+    bad.iloc[700, 1] *= 3  # must not be hidden by the far larger unit error
+    assert {"unit_errors", "bad_ticks"} <= checks(bad)
+    flat = c.copy()
+    flat.iloc[300] = flat.iloc[299]
+    assert "non_trading_days" in checks(flat)

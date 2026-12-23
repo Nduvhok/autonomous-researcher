@@ -160,22 +160,113 @@ def load_csv(source: Any, name: str = "csv") -> Panel:
     return Panel(name=name, **frames)
 
 
+def _between(frame: pd.DataFrame, low: float, high: float) -> pd.DataFrame:
+    return (frame >= low) & (frame <= high)
+
+
+def _fix_unit_errors(prices: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Repair short runs quoted 100x off (rand for cents, pounds for pence).
+
+    Only a run that later returns to the normal level is repaired. One that reaches the
+    end of the data is left alone, for ``audit`` to report.
+    """
+    normal = prices.rolling(41, center=True, min_periods=5).median()
+    ratio = prices / normal
+    low, high = _between(ratio, 0.007, 0.014), _between(ratio, 70, 140)
+    fine = _between(ratio, 0.5, 2).astype(float)
+    recovers = fine[::-1].cummax()[::-1].astype(bool)
+    low, high = low & recovers, high & recovers
+    return prices.where(~low, prices * 100).where(~high, prices / 100), low | high
+
+
+def _dividend_factor(close: pd.Series, dividends: pd.Series) -> tuple[pd.Series, list[str]]:
+    """Back-adjustment factor that turns prices into total-return prices."""
+    traded = close.dropna()
+    step, ignored = pd.Series(1.0, traded.index), []
+    for day, amount in dividends[dividends > 0].items():
+        i = traded.index.searchsorted(day)
+        if i == 0 or i == len(traded):
+            continue
+        paid = amount / traded.iloc[i - 1]
+        if paid >= 0.5:  # more likely a unit error than a payout of half the company
+            ignored.append(str(day.date()))
+        else:
+            step.iloc[i] *= 1 - paid
+    # A price is scaled by every dividend that went ex after it.
+    factor = step[::-1].cumprod()[::-1].shift(-1, fill_value=1.0)
+    return factor.reindex(close.index), ignored
+
+
 def load_yahoo(symbols: list[str], start: str, end: Optional[str] = None, name: str = "yahoo") -> Panel:
-    """Split/dividend-adjusted OHLCV via the optional ``yfinance`` package."""
+    """Total-return OHLCV via the optional ``yfinance`` package.
+
+    Yahoo's own dividend-adjusted prices are not used: for markets quoted in cents or
+    pence they can divide each dividend by 100 and so ignore almost all of it. Prices are
+    adjusted here from Yahoo's raw closes and dividends (both already split-adjusted).
+    Every repair is recorded in ``meta["notes"]``, which ``audit`` reports.
+    """
     try:
         import yfinance as yf
     except ImportError as exc:
         raise DataError("Install yfinance to download prices: pip install yfinance") from exc
-    raw = yf.download(symbols, start=start, end=end, auto_adjust=True, progress=False, group_by="column")
+    raw = yf.download(symbols, start=start, end=end, auto_adjust=False, actions=True, progress=False,
+                      group_by="column")
     if raw is None or raw.empty:
         raise DataError("Yahoo returned no data for those symbols and dates.")
     if not isinstance(raw.columns, pd.MultiIndex):
         raw.columns = pd.MultiIndex.from_product([raw.columns, symbols[:1]])
-    frames = {f: raw[f.capitalize()].astype(float) for f in FIELDS if f.capitalize() in raw.columns.levels[0]}
-    keep = frames["close"].columns[frames["close"].notna().any()]
-    index = pd.DatetimeIndex(frames["close"].index).tz_localize(None).normalize()
-    frames = {f: v[keep].set_axis(index).rename_axis(index=None, columns=None) for f, v in frames.items()}
-    return Panel(name=name, **frames)
+    raw.index = pd.DatetimeIndex(raw.index).tz_localize(None).normalize()
+    available = set(raw.columns.get_level_values(0))
+    if "Close" not in available:
+        raise DataError("Yahoo returned no closing prices.")
+    keep = raw["Close"].columns[raw["Close"].notna().any()]
+    if keep.empty:
+        raise DataError("Yahoo returned no prices for those symbols and dates.")
+
+    def column(field: str) -> pd.DataFrame:
+        return raw[field][keep].astype(float).rename_axis(index=None, columns=None)
+
+    frames = {f: column(f.capitalize()) for f in FIELDS if f.capitalize() in available}
+    notes: list[str] = []
+
+    # Yahoo fills some public holidays with the previous close and no volume.
+    if "volume" in frames:
+        idle = (frames["volume"].fillna(0) == 0).all(axis=1)
+        if 0 < idle.sum() < 0.1 * len(idle):
+            frames = {f: v[~idle] for f, v in frames.items()}
+            notes.append(f"Dropped {int(idle.sum())} days on which nothing traded.")
+
+    for f in ("close", "open", "high", "low"):
+        if f in frames:
+            frames[f], wrong = _fix_unit_errors(frames[f])
+            if f == "close" and wrong.to_numpy().any():
+                where = [f"{c} {d.date()}" for c in wrong for d in wrong.index[wrong[c]]]
+                notes.append(f"Rescaled {len(where)} closes quoted 100x off: {', '.join(where[:5])}.")
+
+    if "Dividends" in available:
+        paid, factors, disagree = column("Dividends").fillna(0.0), {}, []
+        for c in keep:
+            factors[c], ignored = _dividend_factor(frames["close"][c], paid[c])
+            if ignored:
+                notes.append(f"Ignored implausibly large dividends for {c}: {', '.join(ignored[:5])}.")
+            if "Adj Close" in available:
+                theirs = (raw["Adj Close"][c] / raw["Close"][c]).dropna()
+                ours = factors[c].dropna()
+                if len(theirs) and len(ours) and abs(np.log(theirs.iloc[0] / ours.iloc[0])) > 0.02:
+                    disagree.append(str(c))
+        factor = pd.DataFrame(factors)[list(keep)]
+        for f in ("close", "open", "high", "low"):
+            if f in frames:
+                frames[f] = frames[f] * factor
+        if disagree:
+            notes.append("Yahoo's own adjusted prices disagree with its dividends for "
+                         f"{', '.join(disagree[:5])}{' and others' if len(disagree) > 5 else ''}; "
+                         "returns were rebuilt from raw prices and dividends.")
+    return Panel(name=name, meta={"source": "yahoo", "notes": notes}, **frames)
+
+
+# Defects in the data itself. Unlike performance, these may be looked for in the sealed holdout.
+INTEGRITY_CHECKS = ("missing_prices", "unit_errors", "bad_ticks", "unadjusted_splits", "stale_prices", "non_trading_days")
 
 
 def audit(panel: Panel) -> dict:
@@ -194,6 +285,14 @@ def audit(panel: Panel) -> dict:
     if gap_rate > 0:
         add("error" if gap_rate > 0.05 else "warning", "missing_prices",
             f"{int(gaps.sum())} missing prices inside asset lifetimes ({gap_rate:.2%}).")
+
+    # A price in rand on one day and cents the next moves 100x, which no market does.
+    unit = _between(1 + r, 0.007, 0.014) | _between(1 + r, 70, 140)
+    if unit.to_numpy().any():
+        names = [str(c) for c in unit.columns[unit.any()]]
+        add("error", "unit_errors", f"{int(unit.to_numpy().sum())} moves of about 100x in {', '.join(names[:5])}; "
+                                    "prices switch between units such as rand and cents.")
+    r = r.mask(unit)  # one such move inflates sigma enough to hide every other bad tick
 
     sigma = r.std()
     spike = (r.abs() > 12 * sigma) & (r.abs() > 0.25)
@@ -216,6 +315,12 @@ def audit(panel: Panel) -> dict:
     stale_assets = [str(c) for c in stale.index[stale > 0.02]]
     if stale_assets:
         add("warning", "stale_prices", f"Runs of unchanged prices in {', '.join(stale_assets[:5])}.")
+
+    frozen = int(((r == 0) | r.isna()).all(axis=1).iloc[1:].sum()) if close.shape[1] >= 5 else 0
+    if frozen:
+        add("warning", "non_trading_days", f"No price changed on {frozen} days; the source may be filling holidays.")
+    for note in panel.meta.get("notes", []):
+        add("warning", "source", note)
 
     last = close.apply(pd.Series.last_valid_index)
     ended = int((last < close.index[-1]).sum())
