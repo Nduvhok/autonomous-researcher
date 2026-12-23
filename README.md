@@ -40,5 +40,14 @@ Dry run:
 python main.py "Sanity check the pipeline" --mode orchestrator --test-mode
 ```
 
+## Verity: the quant engine
+AI can generate thousands of trading ideas, and most good-looking backtests are luck. Verity is an analytics engine built to tell the difference. It needs no API key or GPU.
+
+```
+python -m verity demo                       # noise market vs. market with a real edge
+python run_app.py                           # then open "Quant desk"
+```
+See **[docs/verity.md](docs/verity.md)** for your own data, Claude (MCP), the Gemini agent, and the evidence behind it.
+
 ## Status/Contribution
 This is a super-early, experimental harness. There are a number of improvements to be worked out (i.e. dataset sharing between agents, key management, etc.), literature search, that would make this way more capable. If anyone wants to add these in, feel free!

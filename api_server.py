@@ -276,6 +276,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from verity.api import router as quant_router
+
+app.include_router(quant_router)
+
+
 def _env_value_present(value: Optional[str]) -> bool:
     """Treat empty or placeholder values as missing."""
     if value is None:
